@@ -1,0 +1,2 @@
+# Shell 脚本强制 LF，避免 Windows 检出 CRLF 后在 Linux 服务器执行报错
+*.sh text eol=lf

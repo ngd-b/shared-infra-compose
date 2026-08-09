@@ -1,0 +1,18 @@
+# 实际配置（含密码），绝不提交
+.env
+
+# 本地数据目录（若后续改用 bind mount）
+data/
+
+# 备份文件
+*.dump
+*.rdb
+backups/
+
+# 迁移相关（含旧服务密码与数据 dump）
+migrate/migrate.env
+.migration/
+
+# provision.sh 生成的业务凭据；保留可公开的格式示例
+.credentials/*
+!.credentials/.example.env

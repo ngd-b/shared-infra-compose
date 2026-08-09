@@ -1,0 +1,101 @@
+name: common-infra
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: infra-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请先运行 bash setup.sh 或在 .env 中设置 POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+      TZ: ${TZ:-Asia/Shanghai}
+    # 端口仅绑定宿主机回环地址：业务经容器网络（infra-net）或本机 localhost 接入，
+    # 外部网络在配置层面即不可达，不再依赖防火墙（Docker 发布端口默认绕过 ufw/firewalld）
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./.migration:/migration:ro   # migrate.sh 的 dump 落在这里供 pg_restore 直读（全新部署时为空目录即可）
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-app}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - infra-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: infra-redis
+    restart: unless-stopped
+    user: "999:999"
+    environment:
+      # 密码经环境变量注入容器（不拼进启动命令字符串），特殊字符不会破坏 sh -c
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?请先运行 bash setup.sh 或在 .env 中设置 REDIS_PASSWORD}
+    # 用户体系（含 default）统一由 aclfile 管理：
+    # - Redis 7 指定 aclfile 后 requirepass 不再生效，default 用户必须在文件里定义
+    # - 每次启动按 .env 重写 default 行（改密码后重启即生效），业务用户不受影响
+    # - touch 保证全新部署时文件存在（Redis 7 要求 aclfile 必须存在才启动）
+    # - 启动时校验密码非空且仅字母数字（$$ 转义后由容器 shell 展开，不经过 compose 插值）
+    command: >
+      sh -c 'if [ -z "$$REDIS_PASSWORD" ]; then
+      echo "ERROR: REDIS_PASSWORD 未设置或为空（检查 .env）" >&2; exit 1; fi;
+      case "$$REDIS_PASSWORD" in *[!A-Za-z0-9]*)
+      echo "ERROR: REDIS_PASSWORD 只能使用字母和数字" >&2; exit 1;; esac;
+      touch /data/users.acl
+      && sed -i "/^user default /d" /data/users.acl
+      && echo "user default on >$$REDIS_PASSWORD ~* &* +@all" >> /data/users.acl
+      && exec redis-server
+      --appendonly yes
+      --aclfile /data/users.acl
+      --maxmemory ${REDIS_MAXMEMORY:-512mb}
+      --maxmemory-policy allkeys-lru'
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:?请设置 REDIS_PASSWORD}", "--no-auth-warning", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - infra-net
+
+  minio:
+    # 固定版本：镜像源对浮动 latest 会返回极旧缓存（实测拿到 2022 年的镜像，含已知高危漏洞），
+    # 且上游已归档不再出新版本，固定 tag 才能保证各环境镜像一致。
+    # 升级流程：改 tag → 服务器侧按需处理数据卷 → 部署 → 确认 healthy 与核心读写。
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    container_name: infra-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?请先运行 bash setup.sh 或在 .env 中设置 MINIO_ROOT_PASSWORD}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 10s        # mc 冷启动开销较高，原 5s 在负载紧张的机器上易超时
+      retries: 5
+      start_period: 30s   # 首次启动的初始化期间探针失败不计入
+    networks:
+      - infra-net
+
+networks:
+  infra-net:
+    name: infra-net
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:

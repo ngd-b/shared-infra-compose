@@ -1,0 +1,25 @@
+name: Feature request
+description: 建议适合项目边界的新能力 / Suggest a scoped improvement
+title: "[Feature]: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What operational problem are you trying to solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Compatibility and operational impact
+      description: Consider existing deployments, data, credentials, upgrades, and rollback.
+    validations:
+      required: true

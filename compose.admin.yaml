@@ -1,0 +1,48 @@
+# ============================================================
+# 可选：可视化管理工具（默认不启用）
+# 启用方式：
+#   docker compose -f compose.yaml -f compose.admin.yaml up -d
+# 用完移除（只带主文件启动，admin 服务成为孤儿被清理；数据卷保留）：
+#   docker compose -f compose.yaml up -d --remove-orphans
+# ============================================================
+
+services:
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: infra-pgadmin
+    restart: unless-stopped
+    environment:
+      # 登录邮箱与密码（首次登录使用）
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@example.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:?请先运行 bash setup.sh 或在 .env 中设置 PGADMIN_PASSWORD}
+      TZ: ${TZ:-Asia/Shanghai}
+    # 同样仅绑定回环：经 SSH 隧道访问（ssh -L 5050:127.0.0.1:5050 <服务器>）
+    ports:
+      - "127.0.0.1:${PGADMIN_PORT:-5050}:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    networks:
+      - infra-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  redisinsight:
+    image: redis/redisinsight:latest
+    container_name: infra-redisinsight
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "127.0.0.1:${REDISINSIGHT_PORT:-5540}:5540"
+    volumes:
+      - redisinsight_data:/data
+    networks:
+      - infra-net
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgadmin_data:
+  redisinsight_data:
